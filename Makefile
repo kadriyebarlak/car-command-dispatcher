@@ -65,3 +65,31 @@ monitoring-up:
 
 monitoring-down:
 	docker-compose stop prometheus jaeger
+
+# --- Neo4j sink ---
+.PHONY: neo4j-up neo4j-stop neo4j-down neo4j-logs topic-events generator-run sink-run sink-replay
+
+neo4j-up:
+	@test -n "$$NEO4J_PASSWORD" || (echo "NEO4J_PASSWORD is not set"; exit 1)
+	docker compose -f docker-compose.neo4j.yml up -d
+
+neo4j-stop:
+	docker compose -f docker-compose.neo4j.yml stop
+
+neo4j-down:
+	docker compose -f docker-compose.neo4j.yml down
+
+neo4j-logs:
+	docker compose -f docker-compose.neo4j.yml logs -f neo4j
+
+topic-events:
+	docker compose exec kafka kafka-topics --bootstrap-server localhost:9092 --create --if-not-exists --topic command-events --partitions 3 --replication-factor 1
+
+generator-run:
+	go run ./cmd/event-generator
+
+sink-run:
+	go run ./cmd/neo4j-sink
+
+sink-replay:
+	KAFKA_GROUP=replay-$$(date +%s) go run ./cmd/neo4j-sink

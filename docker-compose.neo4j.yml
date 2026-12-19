@@ -1,0 +1,14 @@
+services:
+  neo4j:
+    image: neo4j:latest
+    container_name: neo4j-sink
+    ports:
+      - "7474:7474"   # browser
+      - "7687:7687"   # bolt (Go driver)
+    environment:
+      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD}
+    volumes:
+      - neo4j_data:/data
+
+volumes:
+  neo4j_data:
