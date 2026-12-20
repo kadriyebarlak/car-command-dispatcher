@@ -5,6 +5,26 @@ These notes go with the Neo4j sink (`cmd/neo4j-sink`). I wrote them while buildi
 The sink reads command events from Kafka and keeps a graph in Neo4j:
 `(Car)-[:RECEIVED]->(Command)`. Each command node keeps its latest status.
 
+## How to run
+
+Start the services (Kafka and Postgres come from the main compose file):
+
+    make docker-up
+    export NEO4J_PASSWORD='your-password'
+    make neo4j-up
+
+Create the topic, send events, and start the sink:
+
+    make topic-events      # creates the command-events topic (3 partitions)
+    make generator-run     # sends clean events to Kafka
+    make sink-run          # reads from Kafka and writes to Neo4j
+
+Check the graph in Neo4j Browser (http://localhost:7474):
+
+    MATCH (c:Command) RETURN c.status AS status, count(*) AS n
+
+Stop everything: `make neo4j-stop` (keeps data) or `make neo4j-down` (deletes data).
+
 ## Concept 1: Why a graph projection?
 
 - **Source of truth:** the place we trust when two copies disagree. Here it is
@@ -106,10 +126,64 @@ at-least-once delivery and idempotent writes.
 
 **Key point:** The graph is a result of the event log. Same events, same graph.
 
-## What is not built yet
+**Try it:** replay with a new consumer group. It starts from the first message:
 
-- Bad messages are skipped and logged. A dead-letter topic is planned.
-- The dispatcher does not publish these events yet. It would need an outbox
-  so that a database update and a Kafka message cannot get out of sync.
-- Several workers, `Attempt` nodes, tests for out-of-order events and crashes,
-  and a benchmark are planned.
+    make sink-replay
+
+Check the offsets of a group (current offset, end offset, lag):
+
+    docker compose exec kafka kafka-consumer-groups --bootstrap-server localhost:9092 \
+      --describe --group neo4j-sink
+
+Check how long Kafka keeps events (look for `retention.ms`):
+
+    docker compose exec kafka kafka-configs --bootstrap-server localhost:9092 \
+      --describe --entity-type topics --entity-name command-events --all | grep retention
+
+## Tests
+
+Run them with Neo4j up and `NEO4J_PASSWORD` set:
+
+    go test ./internal/neo4jsink -v -count=1
+
+The tests write to a real Neo4j. They use ids that start with `TEST-`, so they
+never touch real data, and they delete their own data when they finish.
+
+- **Reduce:** the newest event of each command is kept (no Neo4j needed).
+- **Delivery order:** the same events are written in six ways: clean order,
+  duplicates, late events, full reverse order, reverse order in one big batch,
+  and duplicates with late events in small batches. The final graph is always the
+  same: the highest-version event of each command.
+- **Replay:** the whole log is written again on top of an existing graph
+  (backwards, with extra copies). Nothing changes.
+
+**What these tests do not cover:** they call the writer directly, without Kafka.
+The full Kafka to Neo4j path was checked by hand (duplicates, late events and bad
+messages, then a replay with a new consumer group).
+
+### Manual chaos check (full Kafka path)
+
+Use a new topic and a new consumer group, so old data cannot hide a problem.
+
+1. Create a fresh topic:
+
+       docker compose exec kafka kafka-topics --bootstrap-server localhost:9092 \
+         --create --if-not-exists --topic command-events-chaos --partitions 3 --replication-factor 1
+
+2. Send bad traffic: 20% duplicates, 30% late events, 5 broken messages:
+
+       go run ./cmd/event-generator -topic command-events-chaos \
+         -dup-rate 0.2 -reorder-rate 0.3 -poison 5
+
+3. Start the sink for this topic with a new group:
+
+       KAFKA_TOPIC=command-events-chaos KAFKA_GROUP=chaos-1 go run ./cmd/neo4j-sink
+
+4. Check the result. The generator prints the expected status counts. Compare them:
+
+       MATCH (c:Command) RETURN c.status AS status, count(*) AS n
+
+   No command should be stuck in a middle status. This must return 0:
+
+       MATCH (c:Command) WHERE NOT c.status IN ['ACKNOWLEDGED', 'DEAD']
+       RETURN count(c)
