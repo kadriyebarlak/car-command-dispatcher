@@ -87,16 +87,23 @@ func (s *Sink) collect(ctx context.Context) ([]kafka.Message, error) {
 }
 
 // process: (1) write to Neo4j, (2) hook, (3) commit the offset. In this order.
+// Skipped (bad) messages are committed together with the batch, so one bad
+// message cannot block the partition forever. Without a DLQ they are only
+// visible in the log and in the topic, until the retention time ends.
 func (s *Sink) process(msgs []kafka.Message) error {
 	evs := make([]events.Event, 0, len(msgs))
 	for _, m := range msgs {
 		var e events.Event
 		if err := json.Unmarshal(m.Value, &e); err != nil {
+			// TODO(DLQ): send this message to a dead-letter topic (for example
+			// "<topic>.dlq"), with the error in a header, before it is committed.
+			// Today we only log it.
 			slog.Warn("skipping message: not valid JSON",
 				"partition", m.Partition, "offset", m.Offset, "error", err)
 			continue
 		}
 		if err := e.Validate(); err != nil {
+			// TODO(DLQ): same as above.
 			slog.Warn("skipping message: not a valid event",
 				"partition", m.Partition, "offset", m.Offset, "error", err)
 			continue

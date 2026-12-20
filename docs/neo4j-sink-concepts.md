@@ -156,10 +156,10 @@ never touch real data, and they delete their own data when they finish.
   same: the highest-version event of each command.
 - **Replay:** the whole log is written again on top of an existing graph
   (backwards, with extra copies). Nothing changes.
-
-**What these tests do not cover:** they call the writer directly, without Kafka.
-The full Kafka to Neo4j path was checked by hand (duplicates, late events and bad
-messages, then a replay with a new consumer group).
+- **Crash recovery:** the sink crashes after the Neo4j write and before the
+  offset commit (a test hook simulates this). After a restart with the same
+  consumer group, the committed batch is not read again, the uncommitted batch
+  is, and the final graph is correct. This test uses a real Kafka and Neo4j.
 
 ### Manual chaos check (full Kafka path)
 
@@ -187,3 +187,17 @@ Use a new topic and a new consumer group, so old data cannot hide a problem.
 
        MATCH (c:Command) WHERE NOT c.status IN ['ACKNOWLEDGED', 'DEAD']
        RETURN count(c)
+
+## What is not built yet
+
+- **Dead-letter topic (DLQ).** Messages that are not valid JSON, or not valid
+  events, are skipped. The sink logs their partition and offset and then commits
+  them, so one bad message cannot block the partition. A production system would
+  send them to a separate topic, so people can check them and replay them after a
+  fix. This is a well-known pattern, so I did not build it here. Without it, a
+  skipped message is visible only in the log and in the original topic, until the
+  retention time ends. The place for it is marked with `TODO(DLQ)` in
+  `internal/sink/sink.go`.
+- The dispatcher does not publish these events yet. It would need an outbox
+  so that a database update and a Kafka message cannot get out of sync.
+- Several workers, `Attempt` nodes and a benchmark are planned.
