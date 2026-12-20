@@ -1,5 +1,6 @@
-// event-generator writes a clean, ordered stream of command lifecycle events to Kafka.
-// Same -seed always produces the same events (useful for replay tests).
+// event-generator writes command lifecycle events to Kafka.
+// By default the stream is clean. Flags can damage it on purpose.
+// The same -seed always produces the same events.
 package main
 
 import (
@@ -7,22 +8,16 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"math/rand"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/segmentio/kafka-go"
 
-	"github.com/kadriyebarlak/car-command-dispatcher/internal/domain"
+	"github.com/kadriyebarlak/car-command-dispatcher/internal/eventgen"
 	"github.com/kadriyebarlak/car-command-dispatcher/internal/events"
 )
-
-var commandTypes = []domain.CommandType{
-	domain.CommandStartClimate,
-	domain.CommandStopClimate,
-	domain.CommandStartCharging,
-}
 
 func main() {
 	if err := run(); err != nil {
@@ -34,12 +29,35 @@ func main() {
 func run() error {
 	brokers := flag.String("brokers", "localhost:9092", "comma separated Kafka brokers")
 	topic := flag.String("topic", "command-events", "Kafka topic")
+	prefix := flag.String("prefix", "", "prefix for car and command ids")
 	cars := flag.Int("cars", 20, "number of cars")
 	commands := flag.Int("commands", 1000, "number of commands")
-	seed := flag.Int64("seed", 42, "random seed")
+	seed := flag.Int64("seed", 42, "random seed (same seed = same events)")
+	dupRate := flag.Float64("dup-rate", 0, "share of events that are sent twice (0.2 = 20%)")
+	reorderRate := flag.Float64("reorder-rate", 0, "share of events that arrive late (0.3 = 30%)")
+	reorderShift := flag.Int("reorder-shift", 20, "how many places a late event can move")
+	poison := flag.Int("poison", 0, "number of bad messages to add")
 	flag.Parse()
 
-	evs := generate(*cars, *commands, *seed)
+	clean := eventgen.Generate(*prefix, *cars, *commands, *seed)
+	evs := eventgen.Duplicate(clean, *dupRate, *seed+1)
+	evs = eventgen.Reorder(evs, *reorderRate, *reorderShift, *seed+2)
+
+	msgs := make([]kafka.Message, 0, len(evs)+*poison)
+	for _, e := range evs {
+		b, err := json.Marshal(e)
+		if err != nil {
+			return err
+		}
+		msgs = append(msgs, kafka.Message{Key: []byte(e.CommandID), Value: b})
+	}
+	bad := eventgen.PoisonPayloads()
+	for i := 0; i < *poison; i++ {
+		msgs = append(msgs, kafka.Message{
+			Key:   []byte(fmt.Sprintf("poison-%d", i)),
+			Value: bad[i%len(bad)],
+		})
+	}
 
 	w := &kafka.Writer{
 		Addr:         kafka.TCP(strings.Split(*brokers, ",")...),
@@ -50,62 +68,28 @@ func run() error {
 	}
 	defer w.Close()
 
-	msgs := make([]kafka.Message, 0, len(evs))
-	for _, e := range evs {
-		b, err := json.Marshal(e)
-		if err != nil {
-			return err
-		}
-		msgs = append(msgs, kafka.Message{Key: []byte(e.CommandID), Value: b})
-	}
 	if err := w.WriteMessages(context.Background(), msgs...); err != nil {
 		return err
 	}
-	fmt.Printf("sent %d events for %d commands (seed %d)\n", len(evs), *commands, *seed)
+
+	fmt.Printf("sent %d messages: %d clean events, %d extra (duplicates), %d bad\n",
+		len(msgs), len(clean), len(evs)-len(clean), *poison)
+	fmt.Printf("expected graph: %d commands\n", len(eventgen.Latest(clean)))
+	printExpectedStatuses(clean)
 	return nil
 }
 
-func generate(cars, commands int, seed int64) []events.Event {
-	r := rand.New(rand.NewSource(seed))
-	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	var out []events.Event
-	tick := 0
-
-	pending, published, sent := domain.CommandStatusPending, domain.CommandStatusPublished, domain.CommandStatusSent
-	acked, failed, dead := domain.CommandStatusAcknowledged, domain.CommandStatusFailed, domain.CommandStatusDead
-
-	for i := 1; i <= commands; i++ {
-		commandID := fmt.Sprintf("CMD-%05d", i)
-		carID := fmt.Sprintf("CAR-%03d", r.Intn(cars)+1)
-		cmdType := commandTypes[r.Intn(len(commandTypes))]
-
-		var path []domain.CommandStatus
-		switch p := r.Float64(); {
-		case p < 0.80: // happy path
-			path = []domain.CommandStatus{pending, published, sent, acked}
-		case p < 0.95: // one retry, then ok
-			path = []domain.CommandStatus{pending, published, sent, failed, sent, acked}
-		default: // retries exhausted
-			path = []domain.CommandStatus{pending, published, sent, failed, sent, failed, sent, failed, dead}
-		}
-
-		attempt := 0
-		for v, status := range path {
-			if status == sent {
-				attempt++
-			}
-			tick++
-			out = append(out, events.Event{
-				EventID:    fmt.Sprintf("%s-v%d", commandID, v+1),
-				CommandID:  commandID,
-				CarID:      carID,
-				Type:       string(cmdType),
-				Status:     string(status),
-				Version:    int64(v + 1),
-				Attempt:    attempt,
-				OccurredAt: base.Add(time.Duration(tick) * time.Second),
-			})
-		}
+func printExpectedStatuses(clean []events.Event) {
+	counts := map[string]int{}
+	for _, e := range eventgen.Latest(clean) {
+		counts[e.Status]++
 	}
-	return out
+	keys := make([]string, 0, len(counts))
+	for k := range counts {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		fmt.Printf("  %s: %d\n", k, counts[k])
+	}
 }

@@ -13,9 +13,9 @@ The sink reads command events from Kafka and keeps a graph in Neo4j:
   Nobody writes to it directly. If it breaks, we delete it and build it again.
   The graph is a read model.
 - **Postgres** is good for: "What is the status of this command?"
-- **Neo4j** is good when questions involve navigating relationships between
-  connected entities. This becomes especially valuable when paths can have
-  different lengths or when we need to explore several types of relationships.
+- **Neo4j** is good for questions that follow connections between things.
+  It helps most when the path can have different lengths (for example, a fleet
+  inside a fleet) or when we need to follow several kinds of connections.
   Example (not built in this project): fleets can be inside other fleets.
   "Which software versions run on cars with DEAD commands anywhere under the EU fleet?"
   - In SQL we need a recursive query to walk the fleet tree:
