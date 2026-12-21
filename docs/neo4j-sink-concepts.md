@@ -2,6 +2,9 @@
 
 These notes go with the Neo4j sink (`cmd/neo4j-sink`). I wrote them while building it.
 
+For how to run it, the tests and the benchmark, see the
+[README](../cmd/neo4j-sink/README.md). This page explains the ideas behind the design.
+
 The sink reads command events from Kafka and keeps a graph in Neo4j:
 `(Car)-[:RECEIVED]->(Command)`. Each command node keeps its latest status.
 
@@ -110,6 +113,9 @@ to throw away.
 
 **Key point:** Commit the offset only after the write succeeded. This gives
 at-least-once delivery and idempotent writes.
+
+- Measured effect of the batch size: see the
+  [benchmark](../cmd/neo4j-sink/README.md#benchmark).
 
 ## Concept 5: Replay
 

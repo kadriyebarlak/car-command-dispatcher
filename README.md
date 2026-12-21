@@ -1,5 +1,9 @@
 # Connected-Car Command Dispatch
 
+> **Also in this repo:** [kafka-neo4j-sink](cmd/neo4j-sink/README.md), a Go connector
+> that reads events from Kafka and keeps a graph in Neo4j. It stays correct with
+> duplicate events, late events, crashes and replays, and it has tests for each.
+
 A backend service in Go that reliably delivers remote commands (e.g. `START_CLIMATE`,
 `START_CHARGING`) to connected vehicles over Kafka.
 
@@ -117,6 +121,7 @@ recover to `acknowledged` when a retry catches the car online.
 - **[Observability lab](docs/observability-lab.md)** — a hands-on log of turning the project
   into an observability laboratory (metrics, distributed tracing), with real findings such as
   a hidden 1-second latency stall traced to Kafka producer batching.
+- [Neo4j sink concepts](docs/neo4j-sink-concepts.md)
 
 ---
 
