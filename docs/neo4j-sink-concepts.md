@@ -146,6 +146,30 @@ Check how long Kafka keeps events (look for `retention.ms`):
     docker compose exec kafka kafka-configs --bootstrap-server localhost:9092 \
       --describe --entity-type topics --entity-name command-events --all | grep retention
 
+## Concept 6: Concurrent writers (design only, not built)
+
+- Today the sink has one loop: read, write, commit. While it waits for Neo4j, it
+  does nothing else.
+- A worker is a goroutine. Several workers could write parts of one batch at the
+  same time. Only the write step is concurrent. Reading and committing stay in one place.
+- There are two levels. In Go, the goroutines run at the same time. In Neo4j, each
+  worker sends its own transaction, and Neo4j uses locks to keep them safe.
+- Creating a relationship locks both end nodes. All commands of one car use the same
+  `Car` node, so two workers that write commands of the same car wait for each other,
+  or deadlock.
+- Fix: split the batch by `carId`. One car goes to one worker, so different workers
+  touch different `Car` nodes. A `Command` node belongs to one command, so there is
+  no conflict there.
+- Commit the offsets only after all workers succeeded. If one fails, there is no
+  commit. The batch comes again, and the version rule makes the repeat safe.
+- Concurrency means many tasks are in progress and can overlap while they wait.
+  Parallelism means they run at the same moment on several CPU cores. Here most of
+  the time is waiting for Neo4j, so overlapping helps even without more cores.
+- The Neo4j ingestion guide describes the same lock problem for CSV import:
+  [Transactional and concurrent Cypher ingestion](https://neo4j.com/docs/data-ingestion-guide/best-practices/transactional-and-concurrent-cypher-ingestion/).
+
+**Key point:** More writers help only if they do not touch the same nodes.
+
 ## Tests
 
 Run them with Neo4j up and `NEO4J_PASSWORD` set:
