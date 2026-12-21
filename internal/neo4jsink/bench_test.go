@@ -58,7 +58,11 @@ func BenchmarkWriteBatch(b *testing.B) {
 					}
 				}
 			}
-			b.ReportMetric(float64(len(evs)*b.N)/b.Elapsed().Seconds(), "events/s")
+			perRun := b.Elapsed().Seconds() / float64(b.N)
+			b.ReportMetric(0, "ns/op")
+			b.ReportMetric(perRun*1000, "ms/run")
+			b.ReportMetric(float64(len(evs))/perRun, "events/s")
+			//b.ReportMetric(float64(len(evs)*b.N)/b.Elapsed().Seconds(), "events/s")
 		})
 	}
 }
