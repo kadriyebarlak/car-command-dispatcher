@@ -68,7 +68,8 @@ make topic-events                       # create the command-events topic
 make generator-run                      # send events
 make sink-run                           # read from Kafka, write to Neo4j
 ```
-
+Neo4j needs some seconds to start. Wait until `make neo4j-logs` shows `Started.`
+before you run the sink.
 Look at the graph in Neo4j Browser (http://localhost:7474):
 
 ```cypher
@@ -128,19 +129,22 @@ BenchmarkWriteBatch/batch=1000-8               2             63068 events/s     
 ```
 
 Every write has a fixed cost (network and transaction), so one event per write is
-very slow. Bigger batches are much faster: batch 1000 is about 140 times faster than
-batch 1. From batch 100 to 500 it is about 2.1 times faster, and from 500 to 1000
-about 1.8 times.
+very slow. Bigger batches are much faster. In the run above, batch 1000 is about 140
+times faster than batch 1. From batch 100 to 500 it is about 2.1 times faster, and
+from 500 to 1000 about 1.8 times.
 
 The default is `BATCH_SIZE=500`. I chose it before I ran this benchmark. The numbers
 show that 1000 is faster, so 500 is not the fastest. I kept 500 because a bigger
 batch uses more memory and means more work to repeat after a crash. I did not test
 batches bigger than 1000, and I did not tune the default.
 
-These numbers come from one laptop (Intel i7), Neo4j in Docker, and two runs per
-size. Two runs of the same setup can differ by up to about 50%, so they show the
-shape, not the exact speed. Part of the gain in big batches comes from `Reduce`: it
-merges events of the same command inside a batch, so fewer rows are written.
+These numbers come from one laptop (Intel i7) and Neo4j in Docker. The table is one
+run. Each batch size is measured twice per run (`-benchtime=2x`), and I ran the whole
+benchmark many times. The results changed from run to run, by up to about 50% for
+the same setup, so they show the shape, not the exact speed. The ratios above would
+be a little different in another run. Part of the gain in big batches comes from
+`Reduce`: it merges events of the same command inside a batch, so fewer rows are
+written.
 
 ## What is not built, and why
 
