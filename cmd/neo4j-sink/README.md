@@ -58,6 +58,18 @@ stream. The rule does not depend on order.
 If the process crashes between steps 3 and 4, Kafka sends the batch again, and the
 version rule makes that safe. This is at-least-once delivery with idempotent writes.
 
+## Code map
+
+| Path | What is there |
+|---|---|
+| [`cmd/neo4j-sink/`](.) | Startup and settings only |
+| [`internal/sink/`](../../internal/sink) | The loop: read, validate, write, commit. The `AfterWrite` hook is here |
+| [`internal/neo4jsink/`](../../internal/neo4jsink) | The Neo4j writer (Cypher and `Reduce`), the integration tests, the crash test and the benchmark |
+| [`internal/events/`](../../internal/events) | The `Event` type and `Validate` |
+| [`internal/eventgen/`](../../internal/eventgen) | The event generator: lifecycles, duplicates, late events, bad messages |
+| [`cmd/event-generator/`](../event-generator) | Command-line tool that sends events to Kafka |
+| [`cmd/neo4j-hello/`](../neo4j-hello) | A small first example of the Neo4j Go driver |
+
 ## Run it
 
 ```bash
